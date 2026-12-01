@@ -51,9 +51,13 @@ func TestExportDeterministicAndConstrained(t *testing.T) {
 			t.Fatalf("missing %s", want)
 		}
 	}
-	lastAllow := strings.LastIndex(text, ",XMU")
+	explicit, afterFallback, found := strings.Cut(text, "AND,((DOMAIN-SUFFIX,xmu.edu.cn),(NETWORK,TCP)),XMU")
+	if !found || !strings.Contains(afterFallback, "DOMAIN-SUFFIX,xmu.edu.cn,REJECT") {
+		t.Fatal("campus TCP fallback is missing or masked by the campus reject")
+	}
+	lastAllow := strings.LastIndex(explicit, ",XMU")
 	firstGuard := strings.Index(text, ",REJECT")
-	if firstGuard < lastAllow {
+	if firstGuard < lastAllow || firstGuard >= len(explicit) {
 		t.Fatal("guard masks a later overlapping grant")
 	}
 	if strings.Index(text, "DOMAIN,ids.xmu.edu.cn,DIRECT") > lastAllow {
@@ -73,6 +77,66 @@ func TestExportDeterministicAndConstrained(t *testing.T) {
 	}
 	if !strings.Contains(string(fragment), "port: 12345") {
 		t.Fatal("listener override lost")
+	}
+}
+
+func TestExportLocalGrantDoesNotAddAliasesOrWildcards(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "extra-domains.txt"), []byte("ip.xmu.edu.cn:8443\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opt := options()
+	var err error
+	opt.LocalDomains, err = acl.LoadLocalDomains(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []bool{false, true} {
+		opt.Fragment = fragment
+		data, err := Render(policy(t, "app [addr:192.0.2.2/32][proto:tcp port:443]"), opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		if strings.Contains(text, "ip4.xmu.edu.cn") {
+			t.Fatal("local grant expanded to an unlisted alias")
+		}
+		allow := strings.Index(text, "AND,((DOMAIN,ip.xmu.edu.cn),(NETWORK,TCP),(DST-PORT,8443)),XMU")
+		guard := strings.Index(text, "AND,((DOMAIN,ip.xmu.edu.cn)),REJECT")
+		if allow < 0 || guard < allow {
+			t.Fatal("exact grant is absent or masked")
+		}
+	}
+}
+
+func TestCampusWebRoutesPrecedePortGuardsButNotSSO(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "extra-domains.txt"), []byte("campus-web\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := policy(t, "app [domain:resource.xmu.edu.cn][proto:tcp port:8080]")
+	opt := options()
+	strict, err := Render(p, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt.LocalDomains, err = acl.LoadLocalDomains(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withWeb, err := Render(p, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(withWeb)
+	direct := strings.Index(text, "DOMAIN,ids.xmu.edu.cn,DIRECT")
+	guard := strings.Index(text, "AND,((DOMAIN,resource.xmu.edu.cn)),REJECT")
+	for _, port := range []string{"80", "443"} {
+		rule := "AND,((DOMAIN-SUFFIX,xmu.edu.cn),(NETWORK,TCP),(DST-PORT," + port + ")),XMU"
+		start := strings.Index(text, rule)
+		if direct < 0 || start <= direct || guard <= start || strings.Contains(string(strict), rule) {
+			t.Fatalf("campus web route for port %s absent, out of order, or enabled by default", port)
+		}
 	}
 }
 

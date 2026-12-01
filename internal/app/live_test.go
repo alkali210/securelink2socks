@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"securelink2socks/internal/acl"
 	"securelink2socks/internal/app"
 	"securelink2socks/internal/gateway"
 	"securelink2socks/internal/socks"
@@ -52,7 +53,7 @@ func TestLiveSOCKS(t *testing.T) {
 	b := &gateway.Backend{}
 	states := make(chan app.State, 20)
 	sessions := make(chan gateway.Tunnel, 4)
-	connect := app.Connector(home, nil)
+	connect := app.Connector(home, acl.LocalDomains{}, nil)
 	super := &app.Supervisor{Backend: b, Connect: func(ctx context.Context) (gateway.Tunnel, error) {
 		v, e := connect(ctx)
 		if e == nil {

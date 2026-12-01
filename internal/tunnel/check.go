@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/n0madic/go-openvpn"
+	"securelink2socks/internal/acl"
 	"securelink2socks/internal/securelink"
 )
 
@@ -42,7 +43,7 @@ func CheckAEAD(ctx context.Context, profile securelink.Profile) (Report, error) 
 }
 
 func check(ctx context.Context, profile securelink.Profile, target netip.AddrPort, experiment bool) (Report, error) {
-	session, report, err := Open(ctx, profile)
+	session, report, err := Open(ctx, profile, acl.LocalDomains{})
 	report.AEADProbe = experiment
 	if err != nil {
 		return report, err

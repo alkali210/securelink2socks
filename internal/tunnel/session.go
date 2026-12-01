@@ -18,16 +18,17 @@ import (
 )
 
 type Session struct {
-	client *openvpn.Client
-	stack  *netstack.Net
-	acl    *acl.Snapshot
-	dns    []netip.Addr
-	once   sync.Once
+	client       *openvpn.Client
+	stack        *netstack.Net
+	acl          *acl.Snapshot
+	localDomains acl.LocalDomains
+	dns          []netip.Addr
+	once         sync.Once
 }
 
 func (s *Session) AllowsTCP(target netip.AddrPort) bool { return s.acl.AllowsTCP(target) }
 
-// ACL returns the immutable policy of this verified session, not raw PUSH data.
+// ACL returns the immutable server policy of this verified session, not raw PUSH data.
 func (s *Session) ACL() *acl.Snapshot { return s.acl }
 func (s *Session) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	return s.stack.DialContext(ctx, network, address)
@@ -44,7 +45,7 @@ func (s *Session) Close() error { s.once.Do(func() { s.stack.Close(); s.client.C
 
 // Open returns only a complete, verified userspace tunnel with a nonempty ACL.
 // The caller owns the session; canceling the handshake context doesn't close it.
-func Open(ctx context.Context, profile securelink.Profile) (result *Session, report Report, err error) {
+func Open(ctx context.Context, profile securelink.Profile, localDomains acl.LocalDomains) (result *Session, report Report, err error) {
 	parsed, err := profile.ParseXMU()
 	if err != nil {
 		return nil, report, err
@@ -113,6 +114,6 @@ func Open(ctx context.Context, profile securelink.Profile) (result *Session, rep
 	if err != nil {
 		return nil, report, errors.New("userspace stack creation failed")
 	}
-	result = &Session{client: cli, stack: stack, acl: snapshot, dns: append([]netip.Addr(nil), pr.DNS...)}
+	result = &Session{client: cli, stack: stack, acl: snapshot, localDomains: localDomains, dns: append([]netip.Addr(nil), pr.DNS...)}
 	return result, report, nil
 }

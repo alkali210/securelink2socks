@@ -12,15 +12,17 @@ import (
 	"strings"
 	"time"
 
+	"securelink2socks/internal/acl"
 	"securelink2socks/internal/mihomo"
 	"securelink2socks/internal/securelink"
 	"securelink2socks/internal/tunnel"
 )
 
 type exportOptions struct {
-	output   string
-	fragment bool
-	listen   netip.AddrPort
+	output       string
+	fragment     bool
+	listen       netip.AddrPort
+	localDomains acl.LocalDomains
 }
 
 func parseExportOptions(args []string) (exportOptions, error) {
@@ -63,11 +65,12 @@ func (o *exportOptions) resolve(home string) error {
 	if err != nil || o.listen.Addr() != netip.MustParseAddr("127.0.0.1") || o.listen.Port() == 0 {
 		return errors.New("export requires a fixed SOCKS listener on 127.0.0.1 with a nonzero port")
 	}
-	return nil
+	o.localDomains, err = acl.LoadLocalDomains(home)
+	return err
 }
 
 func exportMihomo(ctx context.Context, profile securelink.Profile, opt exportOptions) (tunnel.Report, error) {
-	session, report, err := tunnel.Open(ctx, profile)
+	session, report, err := tunnel.Open(ctx, profile, opt.localDomains)
 	if err != nil {
 		return report, err
 	}
@@ -83,6 +86,7 @@ func exportMihomo(ctx context.Context, profile securelink.Profile, opt exportOpt
 	}
 	err = mihomo.Write(ctx, opt.output, session.ACL(), mihomo.Options{
 		Remote: remote, Listen: opt.listen, GeneratedAt: time.Now(), Fragment: opt.fragment,
+		LocalDomains: opt.localDomains,
 	})
 	return report, err
 }

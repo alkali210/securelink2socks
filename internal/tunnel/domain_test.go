@@ -6,10 +6,13 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"securelink2socks/internal/acl"
-	"securelink2socks/internal/gateway"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
+
+	"securelink2socks/internal/acl"
+	"securelink2socks/internal/gateway"
 )
 
 func TestDomainAuthorizationAndResolution(t *testing.T) {
@@ -31,7 +34,7 @@ func TestDomainAuthorizationAndResolution(t *testing.T) {
 	} {
 		t.Run(tc.host+tc.ip+strconv.Itoa(int(tc.port)), func(t *testing.T) {
 			calls := 0
-			conn, err := dialDomain(t.Context(), policy, tc.host, tc.port, func(context.Context, string) ([]netip.Addr, error) {
+			conn, err := dialDomain(t.Context(), policy, acl.LocalDomains{}, tc.host, tc.port, func(context.Context, string) ([]netip.Addr, error) {
 				return []netip.Addr{netip.MustParseAddr(tc.ip)}, nil
 			}, func(_ context.Context, n, a string) (net.Conn, error) {
 				calls++
@@ -53,6 +56,55 @@ func TestDomainAuthorizationAndResolution(t *testing.T) {
 	}
 	if policy.AllowsTCP(netip.MustParseAddrPort("198.51.100.1:443")) {
 		t.Fatal("domain grant escaped to IP ACL")
+	}
+}
+
+func TestLocalDomainGrantIsScopedToTheRequest(t *testing.T) {
+	policy, err := acl.ParsePush("app [addr:192.0.2.1/32][proto:tcp port:443]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "extra-domains.txt"), []byte("unlisted.xmu.edu.cn:443\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	local, err := acl.LoadLocalDomains(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("198.51.100.7")
+	for _, tc := range []struct {
+		name, host string
+		port       uint16
+		policy     *acl.Snapshot
+		local      acl.LocalDomains
+		want       error
+	}{
+		{"default deny", "unlisted.xmu.edu.cn", 443, policy, acl.LocalDomains{}, gateway.ErrDenied},
+		{"explicit grant", "UNLISTED.XMU.EDU.CN.", 443, policy, local, nil},
+		{"other port", "unlisted.xmu.edu.cn", 80, policy, local, gateway.ErrDenied},
+		{"other host same IP", "other.xmu.edu.cn", 443, policy, local, gateway.ErrDenied},
+		{"IP literal", ip.String(), 443, policy, local, gateway.ErrDenied},
+		{"no active policy", "unlisted.xmu.edu.cn", 443, nil, local, gateway.ErrDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, err := dialDomain(t.Context(), tc.policy, tc.local, tc.host, tc.port, func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{ip}, nil
+			}, func(_ context.Context, network, address string) (net.Conn, error) {
+				if tc.want != nil || network != "tcp4" || address != netip.AddrPortFrom(ip, 443).String() {
+					t.Fatalf("unexpected dial: %s %s", network, address)
+				}
+				client, server := net.Pipe()
+				t.Cleanup(func() { server.Close() })
+				return client, nil
+			})
+			if conn != nil {
+				conn.Close()
+			}
+			if !errors.Is(err, tc.want) || (conn == nil) != (tc.want != nil) {
+				t.Fatalf("dial connected=%v, error=%v, want error %v", conn != nil, err, tc.want)
+			}
+		})
 	}
 }
 

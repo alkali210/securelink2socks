@@ -40,17 +40,17 @@ func lookupIPv4(ctx context.Context, host string, servers []netip.Addr, dial fun
 }
 
 func (s *Session) DialDomainContext(ctx context.Context, host string, port uint16) (net.Conn, error) {
-	return dialDomain(ctx, s.acl, host, port, s.lookupIPv4, s.stack.DialContext)
+	return dialDomain(ctx, s.acl, s.localDomains, host, port, s.lookupIPv4, s.stack.DialContext)
 }
 
-func dialDomain(ctx context.Context, policy *acl.Snapshot, host string, port uint16,
+func dialDomain(ctx context.Context, policy *acl.Snapshot, localDomains acl.LocalDomains, host string, port uint16,
 	lookup func(context.Context, string) ([]netip.Addr, error),
 	dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	host, ok := acl.CanonicalDomain(host)
 	if !ok || port == 0 || policy == nil {
 		return nil, gateway.ErrDenied
 	}
-	domainAllowed := policy.AllowsDomainTCP(host, port)
+	domainAllowed := policy.AllowsDomainTCP(host, port) || localDomains.AllowsTCP(host, port)
 	ips, err := lookup(ctx, host)
 	if err != nil {
 		return nil, err

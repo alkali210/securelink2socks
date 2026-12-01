@@ -18,26 +18,27 @@ Linux/macOS:
 
 原有子命令保留：`login` 仅登录，`login --force` 强制重新登录，`serve` 直接启动服务（不主动弹出登录），`check` 和 `probe IPv4:port` 用于诊断。运行中出现 `NeedsLogin` 时可重启无参数程序，或按下文使用另一终端登录。
 
-优先运行 `export-mihomo` 生成当前账号的配置，步骤见 [规则生成与更新](mihomo-export.md)。[mihomo.yaml](../mihomo.yaml) 保留为手工示例。退出旧进程并启动本仓库重新构建的 SecureLink 服务后导入配置，使用**规则模式**，应用代理地址为 `127.0.0.1:7890`。生成配置将当前 ACL 授权的 TCP 资源送入 XMU，已知资源的其他端口和 UDP 被拒绝，未匹配的 `xmu.edu.cn` 域名也拒绝；普通互联网走 DIRECT。手工示例使用较宽的校园域名路由，最终仍由网关检查授权。SecureLink 进程、登录 API、`ids.xmu.edu.cn` 统一认证入口和 VPN 网关优先直连，防止代理循环。校园请求失败不会回退直连。FlClash 可能覆盖 YAML 的 TUN、DNS 和端口设置，应以其运行配置为准。
+用 `export-mihomo` 生成配置，详见 [Mihomo 规则导出](mihomo-export.md)。使用**规则模式**，应用代理地址为 `127.0.0.1:7890`。[mihomo.yaml](../mihomo.yaml) 是手工示例。校内请求由网关检查授权，失败不回退直连；公网和必要的认证入口保持直连。
 
 SOCKS 支持 IPv4 和域名 TCP CONNECT。域名仅经当前 VPN 下发的 DNS 解析为 IPv4，再按域名+端口 ACL 或目标 IPv4+端口 ACL 授权；不存在系统 DNS／公网 DNS 回退。精确域名和 `*.example.edu` 子域名授权均支持，域名授权不会变成可供任意请求使用的 IP 授权。DNS 仅为内部查询，不开放 DNS 监听或 SOCKS UDP。
 
 示例将检测页的 `ip4.xmu.edu.cn` 设置为 `ip.xmu.edu.cn` 的域名别名，两者为同一检测服务；这样使用服务器下发的主页域名授权，HTTPS 仍验证原始主机名。其他校园域名无需手工填写 IP，但必须通过上述 ACL 检查。不要把只有域名授权的目标用静态 `hosts` 转成 IP 请求。
 
-2026-09-25 已通过用户的 9090 内核验证：普通公网 200，已知校内服务完整跳转到统一认证登录页 200，`ip.xmu.edu.cn` 页面及 IPv4 检测接口 200，接口返回 `is_in_xmu: true`。验证记录见 [实机记录](live-validation.md)。IPv6 请求返回 `0x08`，BIND/UDP 返回 `0x07`；未就绪返回 `0x03`，ACL 拒绝返回 `0x02`。
+SOCKS 回复 `0x03` 表示 VPN 未就绪，`0x02` 表示未授权。IPv6 返回 `0x08`，BIND/UDP 返回 `0x07`。
 
-FlClash 导入本地 YAML 后可能保存独立副本；仓库文件更新不会自动更新导入副本。遇到统一认证页 TLS EOF 时，确认实际应用的规则中 `DOMAIN,ids.xmu.edu.cn,DIRECT` 位于校园域名规则之前。
-
-测试有登录跳转的网站应使用携带 Cookie 的 GET，不能仅凭 `curl -LI` 判断网站失败。Windows 示例（`NUL` 丢弃 Cookie 文件和响应正文）：
-
-```powershell
-curl.exe -sS -L --max-time 30 --cookie-jar NUL -A "Mozilla/5.0" --proxy http://127.0.0.1:7890 -o NUL -w "HTTP %{http_code}\n" https://lnt.xmu.edu.cn/
-```
-
-该命令已对 `lnt.xmu.edu.cn` 和给定校内 IP 验证到登录页 200。`-c/--cookie-jar` 会开启 curl 的 Cookie 引擎，参见 [curl Cookie 文档](https://curl.se/docs/http-cookies.html)。自动化验证止于登录页；用户已确认当前阶段功能验证成功。
+访问 HTTPS 站点时请显式使用 `https://`。连接失败时，确认服务已到 `Ready`、FlClash 已选中包含 `XMU` 节点的配置，且节点指向实际 SOCKS 监听端口。
 
 可用 `SECURELINK2SOCKS_LISTEN=127.0.0.1:其他端口` 更改端口，不能绑定其他地址。遇到 `NeedsLogin`，在同一会话目录的另一终端执行 `login --force`；服务等待会话文件更新后恢复，不反复请求失败的认证。
 
+
+## 本地域名例外
+
+可在会话目录（默认 `~/.securelink2socks/`）创建 UTF-8 文本 `extra-domains.txt`，为有权访问但未下发授权的站点选择以下方式：
+
+- `域名:端口`：放行 `xmu.edu.cn` 下的一个精确子域及非零 TCP 端口。不接受 URL、通配符或 IP。
+- `campus-web`：一次性放行 `xmu.edu.cn` 及其子域的 TCP 80/443，不必逐站添加。所有能访问本机 SOCKS 的程序均可使用这条许可。
+
+默认不开启本地许可。文件允许空行和 `#` 注释；无效条目使服务和导出拒绝启动。两种方式都要求有效 VPN 会话，域名只通过 VPN DNS 解析，不授权裸 IP，也不替代站点登录。修改后停止服务，重新导出并应用 Mihomo 配置，再启动服务。
 
 ## 诊断与会话管理
 

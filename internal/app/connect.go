@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"securelink2socks/internal/acl"
 	"securelink2socks/internal/gateway"
 	"securelink2socks/internal/securelink"
 	"securelink2socks/internal/tunnel"
@@ -15,7 +16,7 @@ import (
 
 // Connector reloads the session cache on each attempt; it never prompts or
 // logs API/profile/server text. VPN auth rejection gets one forced refresh.
-func Connector(home string, notify func(State)) func(context.Context) (gateway.Tunnel, error) {
+func Connector(home string, localDomains acl.LocalDomains, notify func(State)) func(context.Context) (gateway.Tunnel, error) {
 	return func(ctx context.Context) (gateway.Tunnel, error) {
 		c, err := securelink.New(home)
 		if err != nil {
@@ -39,7 +40,7 @@ func Connector(home string, notify func(State)) func(context.Context) (gateway.T
 			if notify != nil {
 				notify(Connecting)
 			}
-			s, _, e := tunnel.Open(ctx, p)
+			s, _, e := tunnel.Open(ctx, p, localDomains)
 			if errors.Is(e, tunnel.ErrVPNAuthRejected) {
 				if attempt == 0 {
 					continue

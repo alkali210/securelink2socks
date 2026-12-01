@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 
+	"securelink2socks/internal/acl"
 	"securelink2socks/internal/app"
 	"securelink2socks/internal/gateway"
 	"securelink2socks/internal/securelink"
@@ -42,6 +43,7 @@ State: SECURELINK2SOCKS_HOME or ~/.securelink2socks
 Optional callback injection: SL_CALLBACK_URL
 
 Listen override: SECURELINK2SOCKS_LISTEN (127.0.0.1:port only)
+Local TCP grants: optional extra-domains.txt in the state directory
 SOCKS supports NO AUTH, IPv4/domain TCP CONNECT; unavailable/denied fails closed.
 No host TUN, route or DNS changes are made.
 `
@@ -226,6 +228,10 @@ func authenticate(ctx context.Context, c sessionClient, forceLogin bool, out io.
 }
 
 func serve(ctx context.Context, home string, out io.Writer) error {
+	localDomains, err := acl.LoadLocalDomains(home)
+	if err != nil {
+		return err
+	}
 	address := os.Getenv("SECURELINK2SOCKS_LISTEN")
 	if address == "" {
 		address = "127.0.0.1:1080"
@@ -244,7 +250,7 @@ func serve(ctx context.Context, home string, out io.Writer) error {
 			fmt.Fprintln(out, "Run securelink2socks login --force in another terminal using the same state directory.")
 		}
 	}
-	supervisor := &app.Supervisor{Backend: backend, Connect: app.Connector(home, notify), Notify: notify, WaitLogin: app.WaitForLogin(home)}
+	supervisor := &app.Supervisor{Backend: backend, Connect: app.Connector(home, localDomains, notify), Notify: notify, WaitLogin: app.WaitForLogin(home)}
 	done := make(chan struct{})
 	go func() { defer close(done); supervisor.Run(ctx) }()
 	err = socks.Serve(ctx, listener, backend)

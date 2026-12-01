@@ -135,7 +135,8 @@ func TestMihomoCore(t *testing.T) {
 		{"a.example.invalid:80", false}, {"example.invalid:443", true},
 		{"badexample.invalid:443", false}, {"root.invalid:8443", true},
 		{"192.0.2.10:443", true}, {"192.0.2.11:443", false},
-		{"192.0.2.11:80", true}, {"unknown.xmu.edu.cn:443", false},
+		{"192.0.2.11:80", true}, {"ip-only.xmu.edu.cn:443", true},
+		{"ip.xmu.edu.cn:80", false}, {"not-xmu.edu.cn:443", false},
 	} {
 		resp, err := client.Get("http://" + tc.target + "/")
 		accepted := false
@@ -143,6 +144,9 @@ func TestMihomoCore(t *testing.T) {
 			body, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			accepted = string(body) == "mock" || string(body) == "existing"
+			if tc.target == "ip-only.xmu.edu.cn:443" {
+				accepted = string(body) == "mock ip-only.xmu.edu.cn"
+			}
 			if tc.target == "example.invalid:443" && string(body) != "existing" {
 				t.Error("wildcard apex did not reach existing public proxy")
 			}
@@ -183,7 +187,17 @@ func mockSOCKS(conn net.Conn, body string) {
 	default:
 		return
 	}
-	if _, err := io.CopyN(io.Discard, conn, int64(size)); err != nil {
+	if header[3] == 3 && body == "mock" {
+		var name [255]byte
+		if _, err := io.ReadFull(conn, name[:size]); err != nil {
+			return
+		}
+		// The IP-only hostname represents a target whose IPv4 grant can
+		// only be checked by the SOCKS gateway, not by Mihomo.
+		if string(name[:size]) == "ip-only.xmu.edu.cn" {
+			body = "mock ip-only.xmu.edu.cn"
+		}
+	} else if _, err := io.CopyN(io.Discard, conn, int64(size)); err != nil {
 		return
 	}
 	var port uint16
