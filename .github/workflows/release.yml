@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Build and package
+      - name: Build standalone executable
         shell: bash
         env:
           GOOS: ${{ matrix.goos }}
@@ -41,22 +41,12 @@ jobs:
           GOWORK: 'off'
         run: |
           set -euo pipefail
-          target="securelink2socks-${GOOS}-${GOARCH}"
-          archive="securelink2socks-${RELEASE_TAG#v}-${GOOS}-${GOARCH}"
-          directory="dist/${target}"
-          binary=securelink2socks
+          binary="securelink2socks-${RELEASE_TAG#v}-${GOOS}-${GOARCH}"
           if [[ "$GOOS" == windows ]]; then
             binary+=.exe
           fi
-          mkdir -p "$directory" artifacts
-          go build -trimpath -o "${directory}/${binary}" ./cmd/securelink2socks
-          cp README.md LICENSE NOTICE mihomo.yaml "$directory/"
-          cp -R LICENSES docs "$directory/"
-          if [[ "$GOOS" == windows ]]; then
-            (cd dist && zip -qr "../artifacts/${archive}.zip" "${target}")
-          else
-            tar -C dist -czf "artifacts/${archive}.tar.gz" "${target}"
-          fi
+          mkdir -p artifacts
+          go build -trimpath -o "artifacts/${binary}" ./cmd/securelink2socks
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -84,15 +74,20 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          archives=(*.zip *.tar.gz)
-          if [[ ${#archives[@]} -ne 6 ]]; then
-            echo 'Expected all six platform archives' >&2
-            exit 1
-          fi
-          sha256sum "${archives[@]}" > SHA256SUMS.txt
-          options=(--verify-tag --generate-notes --title "$RELEASE_TAG")
+          prefix="securelink2socks-${RELEASE_TAG#v}"
+          binaries=("${prefix}"-windows-{amd64,arm64}.exe "${prefix}"-{linux,darwin}-{amd64,arm64})
+          for binary in "${binaries[@]}"; do
+            if [[ ! -f "$binary" ]]; then
+              echo "Missing release binary: $binary" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${binaries[@]}" > SHA256SUMS.txt
+          repo="${GITHUB_SERVER_URL}/${GH_REPO}"
+          ref="$GITHUB_SHA"
+          notes="Each platform download is a standalone executable. See the [corresponding source (including the pinned submodule)](${repo}/tree/${ref}), [license](${repo}/blob/${ref}/LICENSE), [NOTICE](${repo}/blob/${ref}/NOTICE), and [third-party licenses](${repo}/tree/${ref}/LICENSES)."
+          options=(--verify-tag --generate-notes --title "$RELEASE_TAG" --notes "$notes")
           if [[ "$RELEASE_TAG" == *-* ]]; then
             options+=(--prerelease --latest=false)
           fi
-          gh release create "$RELEASE_TAG" "${archives[@]}" SHA256SUMS.txt "${options[@]}"
+          gh release create "$RELEASE_TAG" "${binaries[@]}" SHA256SUMS.txt "${options[@]}"

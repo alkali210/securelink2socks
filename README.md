@@ -15,13 +15,13 @@
 
 ## 使用
 
-从 Actions 下载对应平台的二进制文件。Windows 直接双击 `securelink2socks.exe`，或在终端运行：
+从 [Releases](https://github.com/alkali210/securelink2socks/releases) 下载对应平台的可执行文件，无需解压。Windows 可直接双击下载的 `.exe`；下方命令以重命名为 `securelink2socks.exe`（Windows）或 `securelink2socks`（Linux/macOS）后的文件为例：
 
 ```powershell
 ./securelink2socks.exe
 ```
 
-Linux/macOS 在终端运行 `./securelink2socks`。无需设置环境变量或指定子命令：程序自动复用或刷新会话；需要登录时打开浏览器，按提示粘贴回调 URL，随后进入服务。
+Linux/macOS 先运行 `chmod +x ./securelink2socks`，再运行 `./securelink2socks`。无需设置环境变量或指定子命令：程序自动复用或刷新会话；需要登录时打开浏览器，按提示粘贴回调 URL，随后进入服务。
 
 出现 `VPN state: Ready` 后，可使用本地 SOCKS5 地址 `127.0.0.1:1080`。运行期间保持终端窗口打开，按 Ctrl-C 或关闭窗口即可退出。
 
