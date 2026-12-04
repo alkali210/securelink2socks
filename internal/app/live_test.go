@@ -63,11 +63,13 @@ func TestLiveSOCKS(t *testing.T) {
 	}, Notify: func(s app.State) { states <- s }}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- socks.Serve(ctx, l, b) }()
-	superDone := make(chan struct{})
-	go func() { defer close(superDone); super.Run(ctx) }()
+	superDone := make(chan error, 1)
+	go func() { superDone <- super.Run(ctx) }()
 	defer func() {
 		cancel()
-		<-superDone
+		if e := <-superDone; e != nil {
+			t.Error(e)
+		}
 		if e := <-serverDone; e != nil {
 			t.Error(e)
 		}

@@ -35,7 +35,7 @@ Linux/macOS 在终端运行 `./securelink2socks`。无需设置环境变量或�
 
 导入命令提示的 `mihomo.generated.yaml`，再无参数启动本程序。已有公网代理配置可用 `--fragment` 导出合并片段，详见 [规则生成与更新](docs/mihomo-export.md)。使用**规则模式**，应用代理地址为 `127.0.0.1:7890`。配置将校园 TCP 请求交给网关检查授权，普通互联网和必要的认证入口直连。升级程序后需重启旧进程；更新 YAML 后需重新导入或更新客户端保存的副本。
 
-会话默认保存在 `~/.securelink2socks/`，可用 `SECURELINK2SOCKS_HOME` 指定目录；登录与服务须使用同一目录。出现 `NeedsLogin` 时，在另一终端执行 `login --force`。
+会话默认保存在 `~/.securelink2socks/`，可用 `SECURELINK2SOCKS_HOME` 指定目录。无参数运行时，如果会话失效，程序会在当前终端提示重新登录并自动恢复服务。
 
 详细配置、诊断命令和常见问题见 [使用与排障](docs/usage.md)；完整构建目标和命令见 [开发指南](docs/development.md)。
 

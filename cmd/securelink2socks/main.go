@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -28,7 +29,7 @@ import (
 const usage = `securelink2socks — XMU userspace SOCKS5 gateway
 
 Usage:
-  securelink2socks                    Login if needed, then run SOCKS5 service
+  securelink2socks                    Run SOCKS5 and prompt for login when needed
   securelink2socks serve              SOCKS5 TCP on 127.0.0.1:1080
   securelink2socks login              Browser SSO / reuse or refresh session
   securelink2socks login --force      Start a fresh browser SSO login
@@ -58,8 +59,8 @@ func main() {
 }
 
 type services struct {
-	login func(context.Context, string, bool, io.Writer) error
-	serve func(context.Context, string, io.Writer) error
+	login func(context.Context, string, bool, string, io.Writer) error
+	serve func(context.Context, string, io.Writer, func(context.Context) error) error
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -114,25 +115,32 @@ func runWithServices(ctx context.Context, args []string, out io.Writer, svc serv
 			return err
 		}
 	}
-	if automatic {
-		if err := svc.login(ctx, home, false, out); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-	}
+	callback := os.Getenv("SL_CALLBACK_URL")
 	if args[0] == "serve" {
-		return svc.serve(ctx, home, out)
+		var reauthenticate func(context.Context) error
+		if automatic {
+			if err := svc.login(ctx, home, false, callback, out); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			reauthenticate = func(ctx context.Context) error {
+				fmt.Fprintln(out, "SecureLink login required. Sign in again in this terminal.")
+				// The startup callback, if supplied, may already have been consumed.
+				return svc.login(ctx, home, true, "", out)
+			}
+		}
+		return svc.serve(ctx, home, out, reauthenticate)
 	}
 	if args[0] == "login" {
-		return svc.login(ctx, home, forceLogin, out)
+		return svc.login(ctx, home, forceLogin, callback, out)
 	}
 	c, err := securelink.New(home)
 	if err != nil {
 		return err
 	}
-	if err := authenticate(ctx, c, false, out); err != nil {
+	if err := authenticate(ctx, c, false, callback, out); err != nil {
 		return err
 	}
 	config, err := c.VPNConfig(ctx)
@@ -190,12 +198,12 @@ func runWithServices(ctx context.Context, args []string, out io.Writer, svc serv
 	return err
 }
 
-func login(ctx context.Context, home string, force bool, out io.Writer) error {
+func login(ctx context.Context, home string, force bool, callback string, out io.Writer) error {
 	c, err := securelink.New(home)
 	if err != nil {
 		return err
 	}
-	return authenticate(ctx, c, force, out)
+	return authenticate(ctx, c, force, callback, out)
 }
 
 type sessionClient interface {
@@ -203,13 +211,12 @@ type sessionClient interface {
 	Login(context.Context, string, securelink.CallbackPrompt) error
 }
 
-func authenticate(ctx context.Context, c sessionClient, forceLogin bool, out io.Writer) error {
+func authenticate(ctx context.Context, c sessionClient, force bool, callback string, out io.Writer) error {
 	var err error
-	callback := os.Getenv("SL_CALLBACK_URL")
 	if callback != "" {
 		err = c.Login(ctx, callback, nil)
 	} else {
-		if forceLogin {
+		if force {
 			err = securelink.ErrNeedsLogin
 		} else {
 			err = c.EnsureSession(ctx, false)
@@ -227,7 +234,7 @@ func authenticate(ctx context.Context, c sessionClient, forceLogin bool, out io.
 	return nil
 }
 
-func serve(ctx context.Context, home string, out io.Writer) error {
+func serve(ctx context.Context, home string, out io.Writer, reauthenticate func(context.Context) error) error {
 	localDomains, err := acl.LoadLocalDomains(home)
 	if err != nil {
 		return err
@@ -241,21 +248,33 @@ func serve(ctx context.Context, home string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "SOCKS5 listening on", listener.Addr().String())
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	backend := &gateway.Backend{}
 	notify := func(state app.State) {
 		fmt.Fprintln(out, "VPN state:", state)
-		if state == app.NeedsLogin {
+		if state == app.NeedsLogin && reauthenticate == nil {
 			fmt.Fprintln(out, "Run securelink2socks login --force in another terminal using the same state directory.")
 		}
 	}
-	supervisor := &app.Supervisor{Backend: backend, Connect: app.Connector(home, localDomains, notify), Notify: notify, WaitLogin: app.WaitForLogin(home)}
-	done := make(chan struct{})
-	go func() { defer close(done); supervisor.Run(ctx) }()
-	err = socks.Serve(ctx, listener, backend)
+	supervisor := &app.Supervisor{
+		Backend: backend, Connect: app.Connector(home, localDomains, notify), Notify: notify,
+		Login: reauthenticate, WaitLogin: app.WaitForLogin(home),
+	}
+	return serveSOCKS(ctx, listener, supervisor)
+}
+
+func serveSOCKS(ctx context.Context, listener net.Listener, supervisor *app.Supervisor) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		defer cancel()
+		done <- supervisor.Run(ctx)
+	}()
+	err := socks.Serve(ctx, listener, supervisor.Backend)
 	cancel()
-	<-done
+	if loginErr := <-done; loginErr != nil {
+		return loginErr
+	}
 	return err
 }
 

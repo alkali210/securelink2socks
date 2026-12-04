@@ -14,10 +14,11 @@ import (
 type testTunnel struct {
 	done chan struct{}
 	once sync.Once
+	err  error
 }
 
 func (t *testTunnel) Done() <-chan struct{}         { return t.done }
-func (t *testTunnel) Err() error                    { return nil }
+func (t *testTunnel) Err() error                    { return t.err }
 func (t *testTunnel) Close() error                  { t.once.Do(func() { close(t.done) }); return nil }
 func (t *testTunnel) AllowsTCP(netip.AddrPort) bool { return false }
 func (t *testTunnel) DialContext(context.Context, string, string) (net.Conn, error) {
@@ -100,4 +101,62 @@ func TestNeedsLoginDoesNotRetryUntilSignaled(t *testing.T) {
 	waitState(t, states, NeedsLogin)
 	cancel()
 	<-done
+}
+
+func TestInteractiveLoginRestoresServiceAtStartupAndAfterExpiry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	states := make(chan State, 20)
+	loginCompleted := make(chan struct{})
+	backend := &gateway.Backend{}
+	first := &testTunnel{done: make(chan struct{}), err: securelink.ErrNeedsLogin}
+	second := &testTunnel{done: make(chan struct{})}
+	attempt := 0
+	s := &Supervisor{
+		Backend: backend,
+		Notify:  func(v State) { states <- v },
+		Connect: func(context.Context) (gateway.Tunnel, error) {
+			attempt++
+			switch attempt {
+			case 1:
+				return nil, securelink.ErrNeedsLogin
+			case 2:
+				return first, nil
+			default:
+				return second, nil
+			}
+		},
+		Login: func(ctx context.Context) error {
+			select {
+			case <-loginCompleted:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	for round := range 2 {
+		waitState(t, states, NeedsLogin)
+		if backend.Ready() {
+			t.Fatal("SOCKS unexpectedly ready while waiting for login")
+		}
+		select {
+		case loginCompleted <- struct{}{}:
+		case <-ctx.Done():
+			t.Fatal("browser login was not offered")
+		}
+		waitState(t, states, Ready)
+		if !backend.Ready() {
+			t.Fatal("SOCKS not ready after login")
+		}
+		if round == 0 {
+			first.Close()
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }

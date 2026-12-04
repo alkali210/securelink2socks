@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"securelink2socks/internal/gateway"
@@ -27,6 +28,7 @@ type Supervisor struct {
 	Connect                func(context.Context) (gateway.Tunnel, error)
 	Notify                 func(State)
 	WaitLogin              func(context.Context)
+	Login                  func(context.Context) error // Overrides WaitLogin; runs at most once before the next Ready.
 	MinBackoff, MaxBackoff time.Duration
 }
 
@@ -35,7 +37,7 @@ func (s *Supervisor) state(v State) {
 		s.Notify(v)
 	}
 }
-func (s *Supervisor) Run(ctx context.Context) {
+func (s *Supervisor) Run(ctx context.Context) error {
 	defer func() { s.state(Stopping); s.Backend.Replace(nil) }()
 	minimum, maximum := s.MinBackoff, s.MaxBackoff
 	if minimum <= 0 {
@@ -45,6 +47,7 @@ func (s *Supervisor) Run(ctx context.Context) {
 		maximum = 30 * time.Second
 	}
 	delay := minimum
+	signedIn := false
 	s.state(Starting)
 	for ctx.Err() == nil {
 		s.state(Authenticating)
@@ -53,15 +56,16 @@ func (s *Supervisor) Run(ctx context.Context) {
 			if t != nil {
 				t.Close()
 			}
-			return
+			return nil
 		}
 		if err == nil {
+			signedIn = false
 			started := time.Now()
 			s.Backend.Replace(t)
 			s.state(Ready)
 			select {
 			case <-ctx.Done():
-				return
+				return nil
 			case <-t.Done():
 			}
 			err = t.Err()
@@ -72,9 +76,18 @@ func (s *Supervisor) Run(ctx context.Context) {
 		}
 		if errors.Is(err, securelink.ErrNeedsLogin) {
 			s.state(NeedsLogin)
-			if s.WaitLogin != nil {
+			switch {
+			case s.Login != nil:
+				if signedIn {
+					return fmt.Errorf("VPN still requires login after signing in: %w", err)
+				}
+				if err := s.Login(ctx); err != nil {
+					return fmt.Errorf("SecureLink sign-in failed: %w", err)
+				}
+				signedIn = true
+			case s.WaitLogin != nil:
 				s.WaitLogin(ctx)
-			} else {
+			default:
 				<-ctx.Done()
 			}
 			delay = minimum
@@ -85,9 +98,10 @@ func (s *Supervisor) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
+			return nil
 		case <-timer.C:
 		}
 		delay = min(delay*2, maximum)
 	}
+	return nil
 }
