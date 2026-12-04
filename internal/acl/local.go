@@ -12,24 +12,42 @@ import (
 )
 
 const localDomainsFile = "extra-domains.txt"
+const campusSuffix = ".xmu.edu.cn"
+const campusWildcard = "*" + campusSuffix
+const defaultLocalDomains = campusWildcard + "\n"
 
 type domainEndpoint struct {
 	host string
 	port uint16
 }
 
-// LocalDomains contains the operator's opt-in grants for domain requests.
+// LocalDomains contains the local grants for domain requests.
 // Its zero value grants nothing; it never adds to the server's IP ACL.
 type LocalDomains struct {
-	entries   map[domainEndpoint]struct{}
-	campusWeb bool
+	entries map[domainEndpoint]struct{}
 }
 
-// LoadLocalDomains reads the optional file from the local state directory.
+// LoadLocalDomains reads the state directory file, initializing it with the
+// campus web wildcard if it doesn't exist. An existing file is never overwritten.
 func LoadLocalDomains(home string) (LocalDomains, error) {
-	data, err := os.ReadFile(filepath.Join(home, localDomainsFile))
+	path := filepath.Join(home, localDomainsFile)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return LocalDomains{}, nil
+		if err := os.MkdirAll(home, 0700); err != nil {
+			return LocalDomains{}, err
+		}
+		f, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if createErr == nil {
+			_, writeErr := f.WriteString(defaultLocalDomains)
+			if err := errors.Join(writeErr, f.Close()); err != nil {
+				return LocalDomains{}, err
+			}
+			return parseLocalDomains(defaultLocalDomains)
+		}
+		if !errors.Is(createErr, os.ErrExist) {
+			return LocalDomains{}, createErr
+		}
+		data, err = os.ReadFile(path)
 	}
 	if err != nil {
 		return LocalDomains{}, err
@@ -46,33 +64,38 @@ func parseLocalDomains(text string) (LocalDomains, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if line == "campus-web" {
-			local.campusWeb = true
+		if strings.EqualFold(strings.TrimSuffix(line, "."), campusWildcard) {
+			local.add(campusWildcard, 80)
+			local.add(campusWildcard, 443)
 			continue
 		}
 		host, rawPort, hasPort := strings.Cut(line, ":")
 		name, ok := CanonicalDomain(host)
 		port, err := strconv.ParseUint(rawPort, 10, 16)
-		if !hasPort || !ok || !strings.HasSuffix(name, ".xmu.edu.cn") || err != nil || port == 0 {
-			return LocalDomains{}, fmt.Errorf("%s line %d: expected campus-web or an exact XMU hostname and TCP port (hostname:port)", localDomainsFile, n)
+		if !hasPort || !ok || !strings.HasSuffix(name, campusSuffix) || err != nil || port == 0 {
+			return LocalDomains{}, fmt.Errorf("%s line %d: expected %s or an exact XMU hostname and TCP port (hostname:port)", localDomainsFile, n, campusWildcard)
 		}
-		if local.entries == nil {
-			local.entries = make(map[domainEndpoint]struct{})
-		}
-		local.entries[domainEndpoint{name, uint16(port)}] = struct{}{}
+		local.add(name, uint16(port))
 	}
 	return local, nil
 }
 
-// CampusWeb reports whether the operator enabled campus-domain TCP 80/443.
-func (d LocalDomains) CampusWeb() bool { return d.campusWeb }
+func (d *LocalDomains) add(host string, port uint16) {
+	if d.entries == nil {
+		d.entries = make(map[domainEndpoint]struct{})
+	}
+	d.entries[domainEndpoint{host, port}] = struct{}{}
+}
 
 // AllowsTCP reports whether the local policy grants the canonical hostname and port.
 func (d LocalDomains) AllowsTCP(host string, port uint16) bool {
-	if d.campusWeb && (port == 80 || port == 443) && (host == "xmu.edu.cn" || strings.HasSuffix(host, ".xmu.edu.cn")) {
+	if _, ok := d.entries[domainEndpoint{host, port}]; ok {
 		return true
 	}
-	_, ok := d.entries[domainEndpoint{host, port}]
+	if !strings.HasSuffix(host, campusSuffix) {
+		return false
+	}
+	_, ok := d.entries[domainEndpoint{campusWildcard, port}]
 	return ok
 }
 

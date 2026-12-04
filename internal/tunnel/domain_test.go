@@ -72,6 +72,10 @@ func TestLocalDomainGrantIsScopedToTheRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defaultLocal, err := acl.LoadLocalDomains(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ip := netip.MustParseAddr("198.51.100.7")
 	for _, tc := range []struct {
 		name, host string
@@ -86,12 +90,19 @@ func TestLocalDomainGrantIsScopedToTheRequest(t *testing.T) {
 		{"other host same IP", "other.xmu.edu.cn", 443, policy, local, gateway.ErrDenied},
 		{"IP literal", ip.String(), 443, policy, local, gateway.ErrDenied},
 		{"no active policy", "unlisted.xmu.edu.cn", 443, nil, local, gateway.ErrDenied},
+		{"default wildcard HTTPS", "DEEP.DEPARTMENT.XMU.EDU.CN.", 443, policy, defaultLocal, nil},
+		{"default wildcard HTTP", "department.xmu.edu.cn", 80, policy, defaultLocal, nil},
+		{"wildcard non-web port", "department.xmu.edu.cn", 8443, policy, defaultLocal, gateway.ErrDenied},
+		{"wildcard excludes apex", "xmu.edu.cn", 443, policy, defaultLocal, gateway.ErrDenied},
+		{"wildcard excludes unrelated suffix", "department.xmu.edu.cn.invalid", 443, policy, defaultLocal, gateway.ErrDenied},
+		{"wildcard excludes IP literal", ip.String(), 443, policy, defaultLocal, gateway.ErrDenied},
+		{"wildcard needs active policy", "department.xmu.edu.cn", 443, nil, defaultLocal, gateway.ErrDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn, err := dialDomain(t.Context(), tc.policy, tc.local, tc.host, tc.port, func(context.Context, string) ([]netip.Addr, error) {
 				return []netip.Addr{ip}, nil
 			}, func(_ context.Context, network, address string) (net.Conn, error) {
-				if tc.want != nil || network != "tcp4" || address != netip.AddrPortFrom(ip, 443).String() {
+				if tc.want != nil || network != "tcp4" || address != netip.AddrPortFrom(ip, tc.port).String() {
 					t.Fatalf("unexpected dial: %s %s", network, address)
 				}
 				client, server := net.Pipe()

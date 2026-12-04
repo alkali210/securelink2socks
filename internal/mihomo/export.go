@@ -52,11 +52,11 @@ func Render(policy *acl.Snapshot, opt Options) ([]byte, error) {
 		}
 	}
 	for e := range opt.LocalDomains.Entries() {
-		addEntry(allows, guards, e)
-	}
-	if opt.LocalDomains.CampusWeb() {
-		for _, port := range []string{"80", "443"} {
-			allows["AND,((DOMAIN-SUFFIX,xmu.edu.cn),(NETWORK,TCP),(DST-PORT,"+port+")),XMU"] = true
+		if strings.HasPrefix(e.Domain, "*.") {
+			// A local wildcard grants web ports without blocking IP ACL fallback on other ports.
+			addEntry(allows, nil, e)
+		} else {
+			addEntry(allows, guards, e)
 		}
 	}
 	var b strings.Builder
@@ -105,7 +105,7 @@ func addEntry(allows, guards map[string]bool, e acl.Entry) {
 		destination = "IP-CIDR," + e.Prefix.String() + ",no-resolve"
 	case strings.HasPrefix(e.Domain, "*."):
 		domain := strings.TrimPrefix(e.Domain, "*.")
-		// DOMAIN-SUFFIX includes the apex; SecureLink's wildcard does not.
+		// DOMAIN-SUFFIX includes the apex; our wildcard does not.
 		destination = "AND,((DOMAIN-SUFFIX," + domain + "),(NOT,((DOMAIN," + domain + "))))"
 	default:
 		destination = "DOMAIN," + e.Domain
@@ -115,8 +115,10 @@ func addEntry(allows, guards map[string]bool, e acl.Entry) {
 		parts += ",(DST-PORT," + strconv.Itoa(int(e.Port)) + ")"
 	}
 	allows["AND,("+parts+"),XMU"] = true
-	// Wrap even simple conditions so IP no-resolve stays inside its rule.
-	guards["AND,(("+destination+")),REJECT"] = true
+	if guards != nil {
+		// Wrap even simple conditions so IP no-resolve stays inside its rule.
+		guards["AND,(("+destination+")),REJECT"] = true
+	}
 }
 
 func sortedKeys(m map[string]bool) []string {

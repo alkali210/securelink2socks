@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"securelink2socks/internal/acl"
 )
 
 // Optional offline interoperability test against a real Mihomo binary. No
@@ -62,10 +64,15 @@ func TestMihomoCore(t *testing.T) {
 		"app [domain:*.example.invalid][proto:tcp port:443]",
 		"app [domain:root.invalid][proto:tcp port:any]",
 		"app [domain:ip.xmu.edu.cn][proto:tcp port:443]",
+		"app [domain:xmu.edu.cn][proto:tcp port:8080]",
 		"app [addr:192.0.2.0/24][proto:tcp port:80]",
 		"app [addr:192.0.2.10/32][proto:tcp port:443]",
 	}, ","))
 	dir := t.TempDir()
+	opt.LocalDomains, err = acl.LoadLocalDomains(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	full, err := Render(p, opt)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +143,10 @@ func TestMihomoCore(t *testing.T) {
 		{"badexample.invalid:443", false}, {"root.invalid:8443", true},
 		{"192.0.2.10:443", true}, {"192.0.2.11:443", false},
 		{"192.0.2.11:80", true}, {"ip-only.xmu.edu.cn:443", true},
-		{"ip.xmu.edu.cn:80", false}, {"not-xmu.edu.cn:443", false},
+		{"ip.xmu.edu.cn:80", true}, {"deep.campus.xmu.edu.cn:443", true},
+		{"deep.campus.xmu.edu.cn:8443", true}, // unmatched port still reaches the gateway for IP ACL evaluation
+		{"ip.xmu.edu.cn:8443", false}, {"xmu.edu.cn:80", false},
+		{"not-xmu.edu.cn:443", false},
 	} {
 		resp, err := client.Get("http://" + tc.target + "/")
 		accepted := false

@@ -43,7 +43,7 @@ State: SECURELINK2SOCKS_HOME or ~/.securelink2socks
 Optional callback injection: SL_CALLBACK_URL
 
 Listen override: SECURELINK2SOCKS_LISTEN (127.0.0.1:port only)
-Local TCP grants: optional extra-domains.txt in the state directory
+Local TCP grants: extra-domains.txt in the state directory (default: *.xmu.edu.cn on TCP 80/443)
 SOCKS supports NO AUTH, IPv4/domain TCP CONNECT; unavailable/denied fails closed.
 No host TUN, route or DNS changes are made.
 `

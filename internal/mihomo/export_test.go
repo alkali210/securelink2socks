@@ -109,17 +109,11 @@ func TestExportLocalGrantDoesNotAddAliasesOrWildcards(t *testing.T) {
 	}
 }
 
-func TestCampusWebRoutesPrecedePortGuardsButNotSSO(t *testing.T) {
+func TestDefaultCampusWildcardRoutesPrecedePortGuardsButNotSSO(t *testing.T) {
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "extra-domains.txt"), []byte("campus-web\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	p := policy(t, "app [domain:resource.xmu.edu.cn][proto:tcp port:8080]")
 	opt := options()
-	strict, err := Render(p, opt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var err error
 	opt.LocalDomains, err = acl.LoadLocalDomains(home)
 	if err != nil {
 		t.Fatal(err)
@@ -128,14 +122,25 @@ func TestCampusWebRoutesPrecedePortGuardsButNotSSO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(home, "extra-domains.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opt.LocalDomains, err = acl.LoadLocalDomains(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict, err := Render(p, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	text := string(withWeb)
 	direct := strings.Index(text, "DOMAIN,ids.xmu.edu.cn,DIRECT")
 	guard := strings.Index(text, "AND,((DOMAIN,resource.xmu.edu.cn)),REJECT")
 	for _, port := range []string{"80", "443"} {
-		rule := "AND,((DOMAIN-SUFFIX,xmu.edu.cn),(NETWORK,TCP),(DST-PORT," + port + ")),XMU"
+		rule := "AND,((AND,((DOMAIN-SUFFIX,xmu.edu.cn),(NOT,((DOMAIN,xmu.edu.cn))))),(NETWORK,TCP),(DST-PORT," + port + ")),XMU"
 		start := strings.Index(text, rule)
 		if direct < 0 || start <= direct || guard <= start || strings.Contains(string(strict), rule) {
-			t.Fatalf("campus web route for port %s absent, out of order, or enabled by default", port)
+			t.Fatalf("campus web route for port %s absent, out of order, or present with an empty file", port)
 		}
 	}
 }
