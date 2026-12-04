@@ -4,6 +4,7 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -60,13 +61,16 @@ func Open(ctx context.Context, profile securelink.Profile, localDomains acl.Loca
 	report.Remote = cfg.RemoteAddr
 	dialCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cli, err := openvpn.Dial(dialCtx, cfg)
+	cli, err := dialOpenVPN(dialCtx, cfg)
 	report.Stage = progress.stage()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, report, ctx.Err()
+		}
 		if errors.Is(err, openvpn.ErrAuthFailed) {
 			return nil, report, ErrVPNAuthRejected
 		}
-		return nil, report, errors.New("OpenVPN handshake failed: " + handshakeReason(err))
+		return nil, report, fmt.Errorf("OpenVPN handshake failed at %s: %s", report.Stage, handshakeReason(err))
 	}
 	defer func() {
 		if result == nil {

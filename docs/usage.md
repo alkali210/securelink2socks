@@ -56,6 +56,8 @@ SOCKS 回复 `0x03` 表示 VPN 未就绪，`0x02` 表示未授权。IPv6 返回 
 
 `check` 和 `probe` 按 XMU profile 的内嵌 CA 和 `remote-cert-tls server` 验证服务器，要求明确的 serverAuth EKU；允许没有 tls-auth/tls-crypt 的外层报文，内部仍使用已验证的 TLS。它们只声明已实现的 AEAD 算法，不支持或回退到 CBC，不修改原始 profile。密钥派生按服务端 PUSH 选择 TLS-EKM 或 OpenVPN PRF。`check` 还要求在限时内收到已验证的 AEAD 数据包，输出 `data_channel_verified`；只完成 TLS 握手不算通过。
 
+在 WSL 2 中，如果登录后一直停在 `VPN state: Connecting`，请升级 Linux 构建。新版本自动限制 VPN TCP 连接的 MSS，不需要关闭 FlClash TUN 或修改系统 MTU。若仍未连上，用 `check` 查看失败阶段；等待服务端握手响应超时后不再无限阻塞。
+
 状态目录默认为 `~/.securelink2socks/`，可用 `SECURELINK2SOCKS_HOME` 覆盖。会话使用临时文件 + 同目录替换保存。Unix 文件模式为 0600；Windows 使用目录继承的访问控制，应保存在自己的用户目录中。
 
 当前日志仅输出状态，不支持原始 ACL dump。`SL_CALLBACK_URL` 可在启动时跳过手动输入；回调通常短时有效且只能使用一次，运行中需要重新登录时请粘贴新回调。

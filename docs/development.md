@@ -1,6 +1,6 @@
 # 开发指南
 
-要求 Go 1.26.3 或更新版本。Windows 已完成实机验证；Windows、Linux、macOS 的 amd64/arm64 构建已在 Windows 上使用 Go 1.27.0、`CGO_ENABLED=0` 交叉编译通过。Linux、macOS 和 Windows arm64 的运行、登录及 VPN 连接仍待目标平台验证。登录、配置与排障见 [使用说明](usage.md)，后续方向见 [阶段计划](roadmap.md)。
+要求 Go 1.26.3 或更新版本。Windows 已完成实机验证；Windows、Linux、macOS 的 amd64/arm64 构建已在 Windows 上使用 Go 1.27.0、`CGO_ENABLED=0` 交叉编译通过。WSL 2（Debian x86_64，mirrored 模式）已验证复用会话、VPN 握手及数据通道；原生 Linux、macOS 和 Windows arm64 仍待实机验证。登录、配置与排障见 [使用说明](usage.md)，后续方向见 [阶段计划](roadmap.md)。
 
 ## 实现概览
 
