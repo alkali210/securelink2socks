@@ -85,7 +85,7 @@ jobs:
           sha256sum "${binaries[@]}" > SHA256SUMS.txt
           repo="${GITHUB_SERVER_URL}/${GH_REPO}"
           ref="$GITHUB_SHA"
-          notes="Each platform download is a standalone executable. See the [corresponding source (including the pinned submodule)](${repo}/tree/${ref}), [license](${repo}/blob/${ref}/LICENSE), [NOTICE](${repo}/blob/${ref}/NOTICE), and [third-party licenses](${repo}/tree/${ref}/LICENSES)."
+          notes=""
           options=(--verify-tag --generate-notes --title "$RELEASE_TAG" --notes "$notes")
           if [[ "$RELEASE_TAG" == *-* ]]; then
             options+=(--prerelease --latest=false)
